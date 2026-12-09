@@ -1,3 +1,7 @@
+# 1.1.1
+
+- Add localised error to `BBError`
+
 # 1.1.0
 
 **Breaking changes**
