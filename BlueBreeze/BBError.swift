@@ -45,3 +45,7 @@ extension BBError {
         BBError(message: error?.localizedDescription ?? "Connection failed")
     }
 }
+
+extension BBError: LocalizedError {
+    public var errorDescription: String? { message }
+}
