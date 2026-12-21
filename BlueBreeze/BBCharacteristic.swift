@@ -77,7 +77,7 @@ public class BBCharacteristic: NSObject {
     /// Reads the characteristic's current value from the peripheral, also updating ``data``.
     ///
     /// - Returns: The value read, or `nil` if the peripheral reported success with no data.
-    /// - Throws: An error if the read fails, times out, or the owning device is no longer available.
+    /// - Throws: A ``BBError`` if the read fails, times out, or the owning device is no longer available.
     public func read() async throws -> Data? {
         let operation = BBOperationRead(peripheral: peripheral, characteristic: characteristic)
         return try await requireOperationQueue().operationEnqueue(operation)
@@ -90,7 +90,7 @@ public class BBCharacteristic: NSObject {
     ///   - withResponse: When `true` (the default), waits for the peripheral to acknowledge the
     ///     write and throws on failure. When `false`, returns as soon as the write is sent, with
     ///     no delivery confirmation -- only use this if `properties` contains `.writeWithoutResponse`.
-    /// - Throws: An error if the write fails, times out, or the owning device is no longer available.
+    /// - Throws: A ``BBError`` if the write fails, times out, or the owning device is no longer available.
     public func write(_ data: Data, withResponse: Bool = true) async throws {
         let operation = BBOperationWrite(peripheral: peripheral, characteristic: characteristic, data: data, withResponse: withResponse)
         try await requireOperationQueue().operationEnqueue(operation)
@@ -99,7 +99,7 @@ public class BBCharacteristic: NSObject {
     /// Subscribes to notifications/indications for this characteristic. Once subscribed, new
     /// values arrive via ``data`` as the peripheral pushes them, with no need to call ``read()``.
     ///
-    /// - Throws: An error if the subscription fails, times out, or the owning device is no longer available.
+    /// - Throws: A ``BBError`` if the subscription fails, times out, or the owning device is no longer available.
     public func subscribe() async throws {
         let operation = BBOperationNotifications(peripheral: peripheral, characteristic: characteristic, enabled: true)
         try await requireOperationQueue().operationEnqueue(operation)
@@ -107,7 +107,7 @@ public class BBCharacteristic: NSObject {
 
     /// Unsubscribes from notifications/indications for this characteristic.
     ///
-    /// - Throws: An error if the request fails, times out, or the owning device is no longer available.
+    /// - Throws: A ``BBError`` if the request fails, times out, or the owning device is no longer available.
     public func unsubscribe() async throws {
         let operation = BBOperationNotifications(peripheral: peripheral, characteristic: characteristic, enabled: false)
         try await requireOperationQueue().operationEnqueue(operation)

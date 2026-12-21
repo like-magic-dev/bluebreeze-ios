@@ -45,6 +45,7 @@ struct BBOperationQueueTests {
             Issue.record("Expected an error")
         } catch let error as BBError {
             // Previously this was always "Unknown error", giving no hint what actually happened.
+            #expect(error.reason == .bleUnavailable(.poweredOff))
             #expect(error.message.contains("poweredOff"))
         }
     }
@@ -92,8 +93,10 @@ struct BBOperationQueueTests {
         do {
             try await firstResult
             Issue.record("Expected the timed-out operation to throw")
-        } catch is BBError {
-            // Expected: the operation was cancelled after timing out.
+        } catch let error as BBError {
+            // A timeout, distinguishable from a cancellation without matching the message.
+            #expect(error.reason == .timeout(0.05))
+            #expect(error.message == "Operation timed out after 0.05 seconds")
         }
 
         try await secondResult
@@ -115,23 +118,57 @@ struct BBOperationQueueTests {
         async let secondResult: Void = queue.operationEnqueue(second)
         try await Task.sleep(nanoseconds: 20_000_000)
 
-        queue.cancelAll()
+        queue.cancelAll(error: .operationCancelled)
 
         do {
             try await firstResult
             Issue.record("Expected the cancelled current operation to throw")
-        } catch is BBError {
-            // Expected
+        } catch let error as BBError {
+            #expect(error.reason == .cancelled)
         }
 
         do {
             try await secondResult
             Issue.record("Expected the discarded queued operation to throw")
-        } catch is BBError {
-            // Expected
+        } catch let error as BBError {
+            #expect(error.reason == .cancelled)
         }
 
         // The queued operation was discarded outright -- it never got a chance to run.
+        #expect(second.executeCallCount == 0)
+    }
+
+    @Test func timedOutErrorReportsItsLimitAndFormatsWholeSecondsWithoutFraction() {
+        let error = BBError.timedOut(after: 5)
+
+        #expect(error.reason == .timeout(5))
+        #expect(error.message == "Operation timed out after 5 seconds")
+    }
+
+    @Test func cancelQueuedFailsQueuedOperationsWithTheGivenErrorAndLeavesTheCurrentOneRunning() async throws {
+        let queue = BBOperationQueue(centralManager: MockCBCentralManager(), queue: .main)
+
+        let first = TestOperation(peripheral: MockCBPeripheral())
+        let second = TestOperation(peripheral: MockCBPeripheral())
+
+        async let firstResult: Void = queue.operationEnqueue(first)
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        async let secondResult: Void = queue.operationEnqueue(second)
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        queue.cancelQueued(error: .disconnected)
+
+        do {
+            try await secondResult
+            Issue.record("Expected the discarded queued operation to throw")
+        } catch let error as BBError {
+            #expect(error.reason == .disconnected)
+        }
+
+        #expect(!first.isCompleted)
+        queue.centralManager(MockCBCentralManager(), didConnect: MockCBPeripheral())
+        try await firstResult
         #expect(second.executeCallCount == 0)
     }
 

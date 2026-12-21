@@ -18,6 +18,8 @@ import Combine
 /// and executed one at a time per device, in call order, each with a 5 second timeout. You don't
 /// need to serialize calls yourself -- just `await` them.
 ///
+/// Every operation throws a ``BBError`` on failure; its ``BBError/reason`` says how it failed.
+///
 /// Typical flow: connect, discover services, then read/write/subscribe to the characteristics
 /// that appear in ``services``.
 /// ```swift
@@ -85,7 +87,7 @@ public class BBDevice: NSObject {
 
     /// Connects to the peripheral. Updates ``connectionStatus`` to `.connected` on success.
     ///
-    /// - Throws: An error if the connection attempt fails or times out.
+    /// - Throws: A ``BBError`` if the connection attempt fails or times out.
     public func connect() async throws {
         try await operationQueueManager.operationEnqueue(BBOperationConnect(peripheral: peripheral))
         self.connectionStatus.value = .connected
@@ -94,9 +96,9 @@ public class BBDevice: NSObject {
     /// Disconnects from the peripheral. Updates ``connectionStatus`` to `.disconnected` on success.
     /// Jumps ahead of any other operation currently queued or in executing.
     ///
-    /// - Throws: An error if the disconnect attempt fails or times out.
+    /// - Throws: A ``BBError`` if the disconnect attempt fails or times out.
     public func disconnect() async throws {
-        operationQueueManager.cancelAll()
+        operationQueueManager.cancelAll(error: .operationCancelled)
         try await operationQueueManager.operationEnqueue(BBOperationDisconnect(peripheral: peripheral))
         self.connectionStatus.value = .disconnected
     }
@@ -104,7 +106,7 @@ public class BBDevice: NSObject {
     /// Discovers all of the peripheral's services and their characteristics, populating
     /// ``services``. Requires an active connection.
     ///
-    /// - Throws: An error if discovery fails or times out.
+    /// - Throws: A ``BBError`` if discovery fails or times out.
     public func discoverServices() async throws {
         try await operationQueueManager.operationEnqueue(BBOperationDiscoverServices(peripheral: peripheral))
     }
@@ -115,7 +117,7 @@ public class BBDevice: NSObject {
     /// specific value, so this only reads back the result -- it does not (and cannot) influence
     /// what gets negotiated.
     ///
-    /// - Throws: An error if the underlying read fails.
+    /// - Throws: A ``BBError`` if the underlying read fails.
     public func negotiateMTU() async throws {
         let mtu = try await operationQueueManager.operationEnqueue(BBOperationNegotiateMTU(peripheral: peripheral))
         self.mtu.value = mtu
@@ -133,7 +135,7 @@ public class BBDevice: NSObject {
 extension BBDevice {
     func centralManagerDidUpdateState(_ central: CBCentralManagerProtocol) {
         if (central.state != .poweredOn) {
-            self.connectionLost()
+            self.connectionLost(error: .bleUnavailable(central.state.bbState))
         }
 
         operationQueueManager.centralManagerDidUpdateState(central)
@@ -146,23 +148,23 @@ extension BBDevice {
     }
 
     func centralManager(_ central: CBCentralManagerProtocol, didFailToConnect peripheral: CBPeripheralProtocol, error: (any Error)?) {
-        self.connectionLost()
+        self.connectionLost(error: .disconnected)
         operationQueueManager.centralManager(central, didFailToConnect: peripheral, error: error)
     }
 
     func centralManager(_ central: CBCentralManagerProtocol, didDisconnectPeripheral peripheral: CBPeripheralProtocol, error: (any Error)?) {
-        self.connectionLost()
+        self.connectionLost(error: .disconnected)
         operationQueueManager.centralManager(central, didDisconnectPeripheral: peripheral, error: error)
     }
 
     func centralManager(_ central: CBCentralManagerProtocol, didDisconnectPeripheral peripheral: CBPeripheralProtocol, timestamp: CFAbsoluteTime, isReconnecting: Bool, error: (any Error)?) {
-        self.connectionLost()
+        self.connectionLost(error: .disconnected)
         operationQueueManager.centralManager(central, didDisconnectPeripheral: peripheral, timestamp: timestamp, isReconnecting: isReconnecting, error: error)
     }
 
-    func connectionLost() {
+    func connectionLost(error: BBError) {
         // Only the queued operations are abandoned here
-        operationQueueManager.cancelQueued()
+        operationQueueManager.cancelQueued(error: error)
 
         self.services.value = []
         self.connectionStatus.value = .disconnected

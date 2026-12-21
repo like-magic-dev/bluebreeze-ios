@@ -6,7 +6,7 @@
 import CoreBluetooth
 
 /// The power/availability state of the device's Bluetooth adapter, mirroring `CBManagerState`.
-public enum BBState {
+public enum BBState: Sendable {
     /// The state hasn't been determined yet -- typically the initial value before CoreBluetooth
     /// reports a state.
     case unknown
