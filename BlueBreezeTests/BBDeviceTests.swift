@@ -33,11 +33,15 @@ struct BBDeviceTests {
         let device = BBDevice(centralManager: central, peripheral: peripheral, queue: .main)
 
         central.onConnect = { connectedPeripheral in
-            device.centralManager(central, didFailToConnect: connectedPeripheral, error: BBError(message: "nope"))
+            device.centralManager(central, didFailToConnect: connectedPeripheral, error: NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "nope"]))
         }
 
-        await #expect(throws: BBError.self) {
+        do {
             try await device.connect()
+            Issue.record("Expected the failed connect to throw")
+        } catch let error as BBError {
+            #expect(error.reason == .connectFailed)
+            #expect(error.message == "nope")
         }
 
         #expect(device.connectionStatus.value == .disconnected)
@@ -83,12 +87,13 @@ struct BBDeviceTests {
         do {
             try await discoverResult
             Issue.record("Expected the cancelled discoverServices() to throw")
-        } catch is BBError {
+        } catch let error as BBError {
             // Expected: cancelled by disconnect() jumping the queue.
+            #expect(error.reason == .cancelled)
         }
     }
 
-    @Test func linkDropCancelsQueuedOperationsInsteadOfLeavingThemToTimeOut() async throws {
+    @Test func poweringOffFailsRunningAndQueuedOperationsAsBleUnavailable() async throws {
         let central = MockCBCentralManager()
         let peripheral = MockCBPeripheral()
         peripheral.state = .connected
@@ -108,15 +113,117 @@ struct BBDeviceTests {
         do {
             try await firstResult
             Issue.record("Expected the in-flight discoverServices() to throw")
-        } catch is BBError {
-            // Expected: resolved via the normal delegate-callback forwarding after the link drop.
+        } catch let error as BBError {
+            // Expected: resolved via the normal delegate-callback forwarding after power off.
+            #expect(error.reason == .bleUnavailable(.poweredOff))
         }
 
         do {
             try await secondResult
             Issue.record("Expected the queued discoverServices() to throw")
-        } catch is BBError {
+        } catch let error as BBError {
             // Expected: discarded by connectionLost()'s cancelQueued().
+            #expect(error.reason == .bleUnavailable(.poweredOff))
+        }
+    }
+
+    @Test func linkLossFailsRunningAndQueuedOperationsAsDisconnected() async throws {
+        let central = MockCBCentralManager()
+        let peripheral = MockCBPeripheral()
+        peripheral.state = .connected
+        // No `onDiscoverServices` hook, so the first call never completes and the second sits
+        // queued behind it.
+        let device = BBDevice(centralManager: central, peripheral: peripheral, queue: .main)
+
+        async let firstResult: Void = device.discoverServices()
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        async let secondResult: Void = device.discoverServices()
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let systemError = CBError(.peripheralDisconnected)
+        device.centralManager(central, didDisconnectPeripheral: peripheral, error: systemError)
+
+        do {
+            try await firstResult
+            Issue.record("Expected the in-flight discoverServices() to throw")
+        } catch let error as BBError {
+            // The running operation keeps the system's description of the link loss.
+            #expect(error.reason == .disconnected)
+            #expect(error.message == systemError.localizedDescription)
+        }
+
+        do {
+            try await secondResult
+            Issue.record("Expected the queued discoverServices() to throw")
+        } catch let error as BBError {
+            // No longer reported as a cancellation: the app didn't end it, the link did.
+            #expect(error.reason == .disconnected)
+        }
+
+        #expect(device.connectionStatus.value == .disconnected)
+    }
+
+    @Test func linkLossWithoutASystemErrorStillFailsTheRunningOperationAsDisconnected() async throws {
+        let central = MockCBCentralManager()
+        let peripheral = MockCBPeripheral()
+        peripheral.state = .connected
+        let device = BBDevice(centralManager: central, peripheral: peripheral, queue: .main)
+
+        async let result: Void = device.discoverServices()
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        device.centralManager(central, didDisconnectPeripheral: peripheral, timestamp: 0, isReconnecting: false, error: nil)
+
+        do {
+            try await result
+            Issue.record("Expected the in-flight discoverServices() to throw")
+        } catch let error as BBError {
+            #expect(error.reason == .disconnected)
+            #expect(error.message == BBError.disconnected.message)
+        }
+    }
+
+    @Test func disconnectStillSucceedsWhenThePeripheralReportsTheDisconnection() async throws {
+        let central = MockCBCentralManager()
+        let peripheral = MockCBPeripheral()
+        peripheral.state = .connected
+        let device = BBDevice(centralManager: central, peripheral: peripheral, queue: .main)
+
+        // The requested disconnection arrives through the same callback as a link loss, but
+        // BBOperationDisconnect treats it as its success.
+        central.onCancelPeripheralConnection = { disconnectedPeripheral in
+            device.centralManager(central, didDisconnectPeripheral: disconnectedPeripheral, timestamp: 0, isReconnecting: false, error: nil)
+        }
+
+        try await device.disconnect()
+
+        #expect(device.connectionStatus.value == .disconnected)
+    }
+
+    @Test func readFailingWithAnATTErrorThrowsAGattErrorWithItsCode() async throws {
+        let central = MockCBCentralManager()
+        let peripheral = MockCBPeripheral()
+        let mockCharacteristic = MockCBCharacteristic(uuid: CBUUID(string: "AAAA"))
+        let device = BBDevice(centralManager: central, peripheral: peripheral, queue: .main)
+        let characteristic = BBCharacteristic(
+            peripheral: peripheral,
+            characteristic: mockCharacteristic,
+            operationQueue: device.operationQueueManager
+        )
+
+        peripheral.onReadValue = { readCharacteristic in
+            DispatchQueue.main.async {
+                device.operationQueueManager.peripheral(peripheral, didUpdateValueFor: readCharacteristic, error: CBATTError(.readNotPermitted))
+            }
+        }
+
+        do {
+            _ = try await characteristic.read()
+            Issue.record("Expected the read to throw")
+        } catch let error as BBError {
+            #expect(error.reason == .gatt(CBATTError.Code.readNotPermitted.rawValue))
+            #expect(error.reason == .gatt(2))
         }
     }
 

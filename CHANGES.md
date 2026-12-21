@@ -1,3 +1,33 @@
+# Unreleased
+
+- Timed-out operations now throw `BBError.timedOut(after:)`, with reason `.timeout`, instead of
+  `BBError.operationCancelled`.
+- Every error thrown by BlueBreeze's async APIs is now a `BBError` with a machine-readable `reason`
+  (`BBError.Reason`), so callers can branch on it instead of on `message`:
+  - `.timeout(TimeInterval)`: the peripheral didn't complete the operation within its time limit.
+  - `.cancelled`: `BBDevice.disconnect()` was called while the operation was queued or running.
+  - `.disconnected`: the peripheral disconnected while the operation was queued or running.
+  - `.deviceUnavailable`: the owning `BBDevice` is no longer available.
+  - `.bleUnavailable(BBState)`: Bluetooth is not powered on.
+  - `.connectFailed`: CoreBluetooth reported that the connection attempt failed.
+  - `.gatt(Int)`: the peripheral answered with an ATT error, carrying its status code.
+  - `.unknown`: anything else, described by `message`.
+- Losing the link to a peripheral now fails its running and queued operations with a
+  `.disconnected` error instead of `BBError.operationCancelled` (or the raw CoreBluetooth error);
+  only `disconnect()` still cancels operations with `.cancelled`. Bluetooth powering off fails them
+  with `.bleUnavailable`.
+- Errors reported by CoreBluetooth are now wrapped in a `BBError` instead of being rethrown as
+  they are: a `CBATTError` becomes `.gatt` with its code, `CBError.peripheralDisconnected` and
+  `CBError.connectionTimeout` become `.disconnected`, and anything else becomes `.unknown` with the
+  system's description as `message`.
+- Renamed `BBError.notPoweredOn(_:)` to `BBError.bleUnavailable(_:)`. The old name is deprecated.
+- Added `BBError.disconnected` and `BBError.gatt(_:message:)`.
+- Added constants on `BBError` for the known GATT status codes carried by `.gatt`, e.g.
+  `BBError.GATT_INSUF_AUTHENTICATION`.
+- **Breaking:** `BBError`'s initializers are no longer public: `BBError.init(message:)` is removed.
+  Build errors with the static factories instead, e.g. `BBError.unknown`.
+- `BBState` is now `Sendable`.
+
 # 1.1.1
 
 - Add localised error to `BBError`

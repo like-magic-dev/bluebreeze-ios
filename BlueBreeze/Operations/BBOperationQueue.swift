@@ -77,11 +77,11 @@ class BBOperationQueue: BBOperationQueueProtocol {
         self.queue.asyncAfter(deadline: .now() + nextOperation.timeOut) { [weak self] in
             guard let self else { return }
 
-            // If not already completed, cancel the operation
+            // If not already completed, fail the operation with a timeout error
             let wasAlreadyCompleted = self.withOperationLock { () -> Bool in
                 let alreadyCompleted = nextOperation.isCompleted
                 if !alreadyCompleted {
-                    nextOperation.cancel(self.centralManager)
+                    nextOperation.cancel(self.centralManager, error: .timedOut(after: nextOperation.timeOut))
                 }
                 return alreadyCompleted
             }
@@ -96,7 +96,7 @@ class BBOperationQueue: BBOperationQueueProtocol {
     // MARK: - Fast-cancel paths, for when waiting out a stuck operation isn't acceptable
 
     /// Cancels the executing operation and discards every queued operation
-    func cancelAll() {
+    func cancelAll(error: BBError) {
         let (current, queued) = withOperationLock { () -> ((any BBOperationProtocol)?, [any BBOperationProtocol]) in
             let current = operationCurrent
             let queued = operationQueue
@@ -106,16 +106,16 @@ class BBOperationQueue: BBOperationQueueProtocol {
         }
 
         if let current, !current.isCompleted {
-            current.cancel(centralManager)
+            current.cancel(centralManager, error: error)
         }
 
         for operation in queued where !operation.isCompleted {
-            operation.cancel(centralManager)
+            operation.cancel(centralManager, error: error)
         }
     }
 
     /// Discards every operation still waiting in the queue
-    func cancelQueued() {
+    func cancelQueued(error: BBError) {
         let queued = withOperationLock { () -> [any BBOperationProtocol] in
             let queued = operationQueue
             operationQueue = []
@@ -123,7 +123,7 @@ class BBOperationQueue: BBOperationQueueProtocol {
         }
 
         for operation in queued where !operation.isCompleted {
-            operation.cancel(centralManager)
+            operation.cancel(centralManager, error: error)
         }
     }
 

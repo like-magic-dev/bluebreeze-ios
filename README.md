@@ -16,7 +16,8 @@ worry about overlapping BLE requests.
   `updates`.
 - **`async`/`await` operations** -- connect, discover services, read, write, and
   subscribe/unsubscribe are all `async throws` calls with a built-in 5 second timeout, instead of
-  delegate callbacks you have to correlate yourself.
+  delegate callbacks you have to correlate yourself. Every failure throws a `BBError` with a
+  typed `reason` -- see [Errors](#errors).
 - **Automatic per-device request queuing** -- operations on the same device are serialized in call
   order; you can fire off several `await`s without worrying about CoreBluetooth's "one request at
   a time" limitations.
@@ -118,6 +119,87 @@ See [`BlueBreezeExample`](BlueBreezeExample) for a full SwiftUI app built on top
 [`ARCHITECTURE.md`](ARCHITECTURE.md) for how scanning, connecting, and the operation queue fit
 together.
 
+## Errors
+
+Every `async throws` API in BlueBreeze -- `connect()`, `disconnect()`, `discoverServices()`,
+`negotiateMTU()`, and `read()`, `write(_:withResponse:)`, `subscribe()` and `unsubscribe()` on a
+characteristic -- throws a `BBError`, never another error type. Its `reason` (a `BBError.Reason`) says
+what went wrong, and its `message` describes it for logging or display. Switch on `reason` rather
+than matching `message`, whose wording is not guaranteed to be stable.
+
+| Reason | Data | Thrown when | What you can do |
+| --- | --- | --- | --- |
+| `.timeout` | time limit in seconds | The peripheral didn't complete the operation within its time limit. | Usually transient or out of range: retry, or check `connectionStatus`. |
+| `.cancelled` | - | You called `disconnect()` while the operation was queued or running. | Nothing to recover: your app ended it. |
+| `.disconnected` | - | The peripheral disconnected while the operation was running or still queued. | The link is lost: `connect()` again, then retry. |
+| `.deviceUnavailable` | - | The `BBDevice` owning the characteristic no longer exists. | Get the device again from `BBManager.devices` or a scan. |
+| `.bleUnavailable` | the adapter's `BBState` | Bluetooth is not powered on (off, unauthorized, resetting, ...), including when it turns off mid-operation. | Ask the user to turn Bluetooth on or grant access; watch `BBManager.state` before retrying. |
+| `.connectFailed` | - | CoreBluetooth reported that `connect()` couldn't establish the connection. | Retry `connect()`; `message` carries the system's reason. |
+| `.gatt` | ATT status code (`Int`) | The peripheral rejected the request with an ATT error, e.g. `2` read not permitted, `5` insufficient authentication. | Depends on the code: fix the request, or pair/authenticate first. |
+| `.unknown` | - | Any other failure. | Log `message`. |
+
+Errors reported by CoreBluetooth are wrapped, never rethrown as they are: a `CBATTError` becomes
+`.gatt` with its code (`CBATTError.Code.rawValue`, see [GATT status codes](#gatt-status-codes)),
+`CBError.peripheralDisconnected` and `CBError.connectionTimeout` become `.disconnected`, and
+anything else becomes `.unknown`. In each case `message` is the system's description.
+
+```swift
+do {
+    let data = try await characteristic.read()
+} catch let error as BBError {
+    switch error.reason {
+    case .timeout(let seconds):
+        print("No answer within \(seconds) s, retrying")
+    case .disconnected:
+        try await device.connect()
+    case .cancelled:
+        break // we called disconnect() ourselves
+    case .gatt(let status):
+        print("Rejected by the peripheral, ATT status \(status)")
+    default:
+        print(error.message)
+    }
+}
+```
+
+`BBError.notPoweredOn(_:)` is deprecated: use `BBError.bleUnavailable(_:)`, which builds the same
+`.bleUnavailable` error.
+
+### GATT status codes
+
+`.gatt` carries the ATT status code the peripheral answered with. Each code below has a constant
+on `BBError` and CoreBluetooth names some of them in `CBATTError.Code`. Any other code is 
+passed through as its number.
+
+Codes `0x01`-`0x13` and `0xFD`-`0xFF` come from the peripheral and are defined by the Bluetooth Core
+Specification (Vol 3, Part F, 3.4.1.1, and the Core Specification Supplement). `0x80`-`0x9F` are
+left to the peripheral's firmware for its own errors.
+
+| Code | `BBError` | `CBATTError.Code` | Meaning |
+| --- | --- | --- | --- |
+| `0x01` | `GATT_INVALID_HANDLE` | `invalidHandle` | The attribute handle isn't valid on this peripheral. |
+| `0x02` | `GATT_READ_NOT_PERMIT` | `readNotPermitted` | The attribute can't be read. |
+| `0x03` | `GATT_WRITE_NOT_PERMIT` | `writeNotPermitted` | The attribute can't be written. |
+| `0x04` | `GATT_INVALID_PDU` | `invalidPdu` | The request was malformed. |
+| `0x05` | `GATT_INSUF_AUTHENTICATION` | `insufficientAuthentication` | The attribute needs an authenticated (paired) link. |
+| `0x06` | `GATT_REQ_NOT_SUPPORTED` | `requestNotSupported` | The peripheral doesn't support this request. |
+| `0x07` | `GATT_INVALID_OFFSET` | `invalidOffset` | The offset is past the end of the attribute. |
+| `0x08` | `GATT_INSUF_AUTHORIZATION` | `insufficientAuthorization` | The attribute needs authorization. |
+| `0x09` | `GATT_PREPARE_Q_FULL` | `prepareQueueFull` | Too many prepared writes are queued. |
+| `0x0A` | `GATT_NOT_FOUND` | `attributeNotFound` | No attribute was found in the requested range. |
+| `0x0B` | `GATT_NOT_LONG` | `attributeNotLong` | The attribute can't be read or written in parts. |
+| `0x0C` | `GATT_INSUF_KEY_SIZE` | `insufficientEncryptionKeySize` | The encryption key is too short. |
+| `0x0D` | `GATT_INVALID_ATTR_LEN` | `invalidAttributeValueLength` | The value has the wrong length for this attribute. |
+| `0x0E` | `GATT_ERR_UNLIKELY` | `unlikelyError` | The request failed for an unspecified reason. |
+| `0x0F` | `GATT_INSUF_ENCRYPTION` | `insufficientEncryption` | The attribute needs an encrypted link. |
+| `0x10` | `GATT_UNSUPPORT_GRP_TYPE` | `unsupportedGroupType` | The attribute type isn't a supported grouping type. |
+| `0x11` | `GATT_INSUF_RESOURCE` | `insufficientResources` | The peripheral ran out of resources. |
+| `0x12` | `GATT_DATABASE_OUT_OF_SYNC` | - | The client's copy of the attribute database is out of date. |
+| `0x13` | `GATT_VALUE_NOT_ALLOWED` | - | The value isn't allowed for this attribute. |
+| `0xFD` | `GATT_CCC_CFG_ERR` | - | A Client Characteristic Configuration descriptor is improperly configured. |
+| `0xFE` | `GATT_PRC_IN_PROGRESS` | - | A procedure is already in progress. |
+| `0xFF` | `GATT_OUT_OF_RANGE` | - | The value is out of range. |
+
 ## Background updates
 
 iOS suspends your app shortly after it leaves the foreground. To keep receiving data in the background, 
@@ -142,8 +224,9 @@ Even so, there are limits:
   with `nil` finds nothing while the app is in the background. iOS also skips duplicate advertisements 
   and scans less often, so expect fewer `scanResults` and slower discovery.
 - **Reconnecting can time out.** `connect()` times out after 5 seconds like every other
-  operation, so it can't wait indefinitely for a device to come back in range. Watch
-  `connectionStatus` and retry `connect()` when you expect the device to be reachable again.
+  operation (throwing a `BBError` with reason `.timeout`, see [Errors](#errors)), so it can't wait
+  indefinitely for a device to come back in range. Watch `connectionStatus` and retry `connect()`
+  when you expect the device to be reachable again.
 - **No relaunch after termination.** BlueBreeze doesn't support CoreBluetooth state preservation
   and restoration. If iOS terminates your app in the background (e.g. under memory pressure),
   connections are dropped and the app isn't relaunched for Bluetooth events. Apps the user

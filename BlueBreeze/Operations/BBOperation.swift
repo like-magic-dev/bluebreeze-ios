@@ -28,7 +28,7 @@ protocol BBOperationProtocol: AnyObject {
 
     // MARK: - Cancel the operation
 
-    func cancel(_ centralManager: CBCentralManagerProtocol)
+    func cancel(_ centralManager: CBCentralManagerProtocol, error: BBError)
 
     // MARK: - Time out
 
@@ -64,7 +64,7 @@ extension BBOperationProtocol {
     // MARK: - Complete the operation with an error
 
     internal func completeError(_ error: Error?) {
-        continuation?.resume(throwing: error ?? BBError.unknown)
+        continuation?.resume(throwing: BBError.wrapping(error))
         continuation = nil
     }
 
@@ -103,8 +103,8 @@ class BBOperation<T>: BBOperationProtocol {
 
     // MARK: - Cancel the operation
 
-    func cancel(_ centralManager: CBCentralManagerProtocol) {
-        completeError(BBError.operationCancelled)
+    func cancel(_ centralManager: CBCentralManagerProtocol, error: BBError) {
+        completeError(error)
     }
 
     // MARK: - Default time out
@@ -117,7 +117,7 @@ class BBOperation<T>: BBOperationProtocol {
 
     func centralManagerDidUpdateState(_ central: CBCentralManagerProtocol) {
         if central.state != .poweredOn {
-            completeError(BBError.notPoweredOn(central.state.bbState))
+            completeError(BBError.bleUnavailable(central.state.bbState))
         }
     }
 
@@ -125,11 +125,11 @@ class BBOperation<T>: BBOperationProtocol {
     func centralManager(_ central: CBCentralManagerProtocol, didFailToConnect peripheral: CBPeripheralProtocol, error: Error?) { }
 
     func centralManager(_ central: CBCentralManagerProtocol, didDisconnectPeripheral peripheral: CBPeripheralProtocol, error: Error?) {
-        completeError(error)
+        completeError(BBError.disconnected(cause: error))
     }
 
     func centralManager(_ central: CBCentralManagerProtocol, didDisconnectPeripheral peripheral: CBPeripheralProtocol, timestamp: CFAbsoluteTime, isReconnecting: Bool, error: (any Error)?) {
-        completeError(error)
+        completeError(BBError.disconnected(cause: error))
     }
 
     func peripheral(_ peripheral: CBPeripheralProtocol, didDiscoverServices error: Error?) { }

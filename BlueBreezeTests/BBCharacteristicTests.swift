@@ -158,7 +158,7 @@ struct BBCharacteristicTests {
         // Simulate CoreBluetooth reporting a failed read while still carrying its last-known
         // (now stale) value -- data must not be republished from it.
         mockCharacteristic.value = Data([9, 9, 9])
-        characteristic.peripheral(MockCBPeripheral(), didUpdateValueFor: mockCharacteristic, error: BBError(message: "read failed"))
+        characteristic.peripheral(MockCBPeripheral(), didUpdateValueFor: mockCharacteristic, error: BBError.unknown)
 
         #expect(characteristic.data.value == nil)
     }
@@ -171,7 +171,7 @@ struct BBCharacteristicTests {
             operationQueue: nil
         )
 
-        characteristic.peripheral(MockCBPeripheral(), didUpdateNotificationStateFor: mockCharacteristic, error: BBError(message: "subscribe failed"))
+        characteristic.peripheral(MockCBPeripheral(), didUpdateNotificationStateFor: mockCharacteristic, error: BBError.unknown)
 
         #expect(characteristic.isNotifying.value == false)
     }

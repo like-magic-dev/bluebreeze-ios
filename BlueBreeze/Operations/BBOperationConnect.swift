@@ -16,10 +16,10 @@ class BBOperationConnect: BBOperation<Void> {
         centralManager.connect(peripheral)
     }
 
-    override func cancel(_ centralManager: CBCentralManagerProtocol) {
+    override func cancel(_ centralManager: CBCentralManagerProtocol, error: BBError) {
         // Cancel the pending connection before failing
         centralManager.cancelPeripheralConnection(peripheral)
-        super.cancel(centralManager)
+        super.cancel(centralManager, error: error)
     }
 
     override func centralManager(_ central: CBCentralManagerProtocol, didConnect peripheral: CBPeripheralProtocol) {
